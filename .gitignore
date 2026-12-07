@@ -1,0 +1,21 @@
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Runtime logs
+*.log
+
+# User swap state & generated game asset bundles
+full_swaps.json
+chessboard_swap.json
+bundles/*.unity3d
+
+# MSVC intermediate build files
+src/*.obj
+src/*.exp
+src/*.lib
+
+# Launcher temp folders
+netlog/
+netlog_temp/
+tt_file_st/
