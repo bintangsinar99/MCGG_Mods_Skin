@@ -1,12 +1,13 @@
 r"""
 MCGG PC Full Commander Skin Swapper (Model + Animations + Interactions + VFX + Voice/SFX).
-Patches ONLY external copies of 5 Document config bundles inside D:\Gim\MCGG\MCGG_Mods_Skin\bundles\:
+Patches ONLY external copies of 4 visual-only Document config bundles inside D:\Gim\MCGG\MCGG_Mods_Skin\bundles\:
   1. MCHeroCostume.unity3d          (Model, Rig, Lobby Showcase, Music, Icon, Audio IDs)
   2. HeroSkinInteraction_MC.unity3d (Chessboard Hero Drag/Place/Taunt/Lookback Interactions & Voices)
-  3. HeroSkinInteraction.unity3d    (Additional Skin Interactions)
+  3. HeroSkinInteraction.unity3d    (Lobby Tap/Idle Interactions & Voices)
   4. GameResAlternative_MC.unity3d  (All Attack/Skill/Hit VFX Overrides)
-  5. MCAnimation.unity3d            (Kill/City Skill Animations & Voices)
 
+MCAnimation.unity3d is intentionally excluded because it is read by lockstep battle logic
+(NeedSlay / m_aniTime); modifying it causes <OutSyncExitGame> desync ("Error tidak diketahui").
 Vanilla game files remain 100% untouched (immune to updater.exe & tgrpdownloader.dll).
 """
 
@@ -28,6 +29,9 @@ TARGET_TABLES = [
     "HeroSkinInteraction_MC.unity3d",
     "HeroSkinInteraction.unity3d",
     "GameResAlternative_MC.unity3d",
+]
+
+UNSAFE_LOCKSTEP_TABLES = [
     "MCAnimation.unity3d",
 ]
 
@@ -351,17 +355,17 @@ def _patch_gameres_alternative(payload: bytes, swaps: dict) -> bytes:
 
 
 def _patch_indexed_footer(payload: bytes, swaps: dict, entry_stride: int) -> bytes:
-    """Format '2': footer index starting at u32 @29, entries start with skin_id (u32)."""
+    """Format '2': 8-byte footer header at u32 @29, followed by entries starting with skin_id (u32)."""
     if not payload.startswith(b"$mulonggame_table_1\x002"):
         return payload
     buf = bytearray(payload)
     idx_off = struct.unpack_from("<I", buf, 29)[0]
-    if idx_off < 33 or idx_off >= len(buf):
+    if idx_off < 33 or idx_off + 8 >= len(buf):
         return payload
 
     for src_id, dst_id in swaps.items():
         offs_a, offs_b = [], []
-        pos = idx_off
+        pos = idx_off + 8
         while pos + entry_stride <= len(buf):
             val = struct.unpack_from("<I", buf, pos)[0]
             if val == src_id:
@@ -398,6 +402,11 @@ def apply_all_full_swaps(swaps: dict):
     save_swaps(swaps)
     os.makedirs(BUNDLES_DIR, exist_ok=True)
 
+    for fn in UNSAFE_LOCKSTEP_TABLES:
+        p = os.path.join(BUNDLES_DIR, fn)
+        if os.path.exists(p):
+            os.remove(p)
+
     if not swaps:
         for fn in TARGET_TABLES:
             p = os.path.join(BUNDLES_DIR, fn)
@@ -422,10 +431,6 @@ def apply_all_full_swaps(swaps: dict):
     # 4. GameResAlternative_MC.unity3d
     c4 = _extract_textasset_bundle("GameResAlternative_MC.unity3d")
     written.append(_save_textasset_bundle(c4, _patch_gameres_alternative(c4["payload"], swaps)))
-
-    # 5. MCAnimation.unity3d (stride 8: skin_id u32, offset u32)
-    c5 = _extract_textasset_bundle("MCAnimation.unity3d")
-    written.append(_save_textasset_bundle(c5, _patch_indexed_footer(c5["payload"], swaps, 8)))
 
     return written
 

@@ -56,7 +56,7 @@ Secara default, mod ini dikonfigurasi untuk lokasi instalasi berikut:
 | **`Launch_MCGG_Vanilla.bat`** | Menghapus `version.dll` dari folder game lalu menjalankan launcher MCGG **100% bersih (untuk akun utama)**. |
 | **`Uninstall_ModLoader.bat`** | Menghapus `version.dll` dari folder game tanpa membuka launcher. |
 | `skin_overlay.py` | Script antarmuka overlay (Commander + Chessboard + Mini Bubble). |
-| `full_skin_swapper.py` | Engine patch tabel skin (`MCHeroCostume`, `HeroSkinInteraction*`, `GameResAlternative_MC`, `MCAnimation`, `IndividualMapSkin`, `MCMapinteraction`). |
+| `full_skin_swapper.py` | Engine patch tabel skin (`MCHeroCostume`, `HeroSkinInteraction*`, `GameResAlternative_MC`, `IndividualMapSkin`, `MCMapinteraction`). |
 | `bundle_repacker.py` | Pembaca/penulis format `UnityFS` (`LZMA` / `LZ4HC`). |
 | `bin\version.dll` | Master proxy DLL (lock-free, 0 disk I/O di hot path) yang disalin otomatis ke folder game saat mode Mod aktif. |
 | `bundles\` | Hasil file `.unity3d` mod yang aktif dipakai game (aman dari timpaan updater). |
@@ -99,3 +99,5 @@ Secara default, mod ini dikonfigurasi untuk lokasi instalasi berikut:
 - **Game habis update patch besar dan skin kembali ke default:**
   - Buka game lewat **`Launch_MCGG_Modded.bat`** (otomatis memasang ulang `version.dll` jika terhapus saat update).
   - Lalu buka **`MCGG_Skin_Overlay.bat`** dan klik **`Simpan & Terapkan Skin`** ulang agar file tabel di `bundles\` menyesuaikan isi patch terbaru.
+- **Catatan animasi kill / finisher:**
+  - Tabel cutscene kill-finisher (`MCAnimation.unity3d`) sengaja dibiarkan vanilla agar tidak memicu *out-of-sync* (`Error tidak diketahui`) saat match berlangsung.
