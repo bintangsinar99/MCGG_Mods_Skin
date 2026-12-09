@@ -1,6 +1,6 @@
 # MCGG PC Skin Mod (Update-Proof + Floating Overlay)
 
-Mod skin lokal (**client-side**) untuk **Magic Chess: Go Go (MCGG) versi PC**, dilengkapi **Floating Overlay** untuk memilih **43 Commander (284 skin)** — lengkap dengan Model, Animasi, Interaksi Board, Efek Skill/VFX, & Suara — serta **69 Chessboard (Map)** dari tier Default hingga Legend.
+Mod skin lokal (**client-side**) untuk **Magic Chess: Go Go (MCGG) versi PC**, dilengkapi **Floating Overlay** untuk memilih **43+ Commander (298+ skin)** — lengkap dengan Model, Animasi, Interaksi Board, Efek Skill/VFX, & Suara — serta **70+ Chessboard (Map)** dari tier Default hingga Legend (termasuk varian **Spirit Sanctuary (Dunia Bawah)** dengan transisi masuk match).
 
 Semua mod disimpan secara eksternal di folder ini sehingga **file game asli tidak diubah** dan **tidak akan tertimpa oleh `updater.exe` maupun `tgrpdownloader.dll`**.
 
@@ -23,27 +23,13 @@ Semua mod disimpan secara eksternal di folder ini sehingga **file game asli tida
 
 ---
 
-## 2. Penempatan Folder & Pengaturan Path
+## 2. Deteksi Lokasi Game Otomatis (Plug & Play)
 
-Secara default, mod ini dikonfigurasi untuk lokasi instalasi berikut:
-- **Folder Mod:** `D:\Gim\MCGG\MCGG_Mods_Skin\`
-- **Folder Game:** `D:\Gim\MCGG\MagicChessGoGo\` (dengan `MagicChessGoGo.exe` di `D:\Gim\MCGG\MagicChessGoGo\MagicChessGoGo\`)
-
-### Jika di Laptop / PC Baru Lokasinya Berbeda:
-1. **Jika folder game bukan di `D:\Gim\MCGG\MagicChessGoGo\`:**
-   Sesuaikan path folder game di file berikut (bisa dibuka pakai Notepad):
-   - `bundle_repacker.py` -> variabel `GAME_DATA`
-   - `skin_overlay.py` -> variabel `GAME_DIR` dan `LAUNCHER_EXE`
-   - `Launch_MCGG_Modded.bat` -> `GAME_DIR` dan `LAUNCHER_DIR`
-   - `Launch_MCGG_Vanilla.bat` -> `GAME_DLL` dan `LAUNCHER_DIR`
-   - `Uninstall_ModLoader.bat` -> `GAME_DLL`
-2. **Jika folder `MCGG_Mods_Skin` dipindahkan dari `D:\Gim\MCGG\MCGG_Mods_Skin\`:**
-   - Script Python dan `.bat` sudah otomatis mendeteksi lokasi folder mod sendiri.
-   - Khusus `bin\version.dll` membaca lokasi `D:\Gim\MCGG\MCGG_Mods_Skin\` secara hardcoded di `src\version_proxy.cpp`. Jika folder mod dipindah ke path lain, ubah `g_modRoot` di `src\version_proxy.cpp` lalu kompilasi ulang dengan **MSVC x64** (`vcvars64.bat`):
-     ```cmd
-     cl /nologo /O2 /MT /EHsc /LD "src\version_proxy.cpp" /Fe:"bin\version.dll" /link /DEF:"src\version.def" /OUT:"bin\version.dll"
-     ```
-   *(Tips paling praktis di PC baru: cukup taruh folder mod persis di `D:\Gim\MCGG\MCGG_Mods_Skin\` agar langsung pakai tanpa perlu kompilasi ulang `version.dll`.)*
+Untuk penggunaan pertama kali di laptop/PC baru, **kamu tidak perlu mengatur path atau mengedit file apa pun**:
+- Folder `MCGG_Mods_Skin` boleh ditaruh di mana saja (Desktop, `Downloads`, `D:\`, `C:\`, dll.).
+- Saat membuka **`MCGG_Skin_Overlay.bat`** atau launcher `.bat`, script akan otomatis mendeteksi lokasi instalasi **Magic Chess: Go Go** lewat shortcut Windows, registry, `Player.log`, maupun semua drive (`C:\`, `D:\`, dst.) dan menyimpannya ke `game_path.json`.
+- Jika game dipasang di folder yang sangat tersembunyi dan belum terdeteksi otomatis, overlay akan memunculkan jendela pemilihan folder sekali saja.
+- `bin\version.dll` juga otomatis membaca lokasi folder mod melalui `mcgg_mod_root.txt`, jadi **tidak perlu kompilasi ulang C++**.
 
 ---
 
@@ -57,11 +43,11 @@ Secara default, mod ini dikonfigurasi untuk lokasi instalasi berikut:
 | **`Uninstall_ModLoader.bat`** | Menghapus `version.dll` dari folder game tanpa membuka launcher. |
 | `skin_overlay.py` | Script antarmuka overlay (Commander + Chessboard + Mini Bubble). |
 | `full_skin_swapper.py` | Engine patch tabel skin (`MCHeroCostume`, `HeroSkinInteraction*`, `GameResAlternative_MC`, `IndividualMapSkin`, `MCMapinteraction`). |
-| `bundle_repacker.py` | Pembaca/penulis format `UnityFS` (`LZMA` / `LZ4HC`). |
-| `bin\version.dll` | Master proxy DLL (lock-free, 0 disk I/O di hot path) yang disalin otomatis ke folder game saat mode Mod aktif. |
+| `bundle_repacker.py` | Pembaca/penulis format `UnityFS` (`LZMA` / `LZ4HC`) serta deteksi otomatis lokasi instalasi MCGG (`game_path.json`). |
+| `bin\version.dll` | Master proxy DLL portabel (lock-free, 0 disk I/O di hot path) yang disalin otomatis ke folder game saat mode Mod aktif. |
 | `bundles\` | Hasil file `.unity3d` mod yang aktif dipakai game (aman dari timpaan updater). |
 | `config.ini` | Konfigurasi `version.dll` (`enabled`, `hook_unityplayer`, `hook_gameassembly`, `debug_log`). |
-| `full_swaps.json` & `chessboard_swap.json` | Simpanan daftar pilihan skin Commander & Chessboard kamu di overlay. |
+| `full_swaps.json`, `chessboard_swap.json`, `game_path.json` | Simpanan lokal pilihan skin Commander, Chessboard, dan lokasi folder game. |
 | `src\version_proxy.cpp` & `src\version.def` | Source code C++ `version.dll` (jika suatu saat ingin recompile). |
 
 ---
@@ -73,8 +59,8 @@ Secara default, mod ini dikonfigurasi untuk lokasi instalasi berikut:
 2. Klik 2x **`MCGG_Skin_Overlay.bat`**.
 3. Pastikan tombol kiri atas berwarna hijau: **`AKTIFKAN SKIN MOD: ON`**.
 4. Pilih skin yang diinginkan:
-   - Tab **`Commander (43)`**: pilih Commander di kolom kiri, lalu pilih skin di kolom kanan — atau klik **`★ Semua Hero -> Skin Tertinggi`** untuk otomatis memilih skin tier tertinggi di semua Commander.
-   - Tab **`Chessboard (69)`**: pilih map (atau klik **`★ Chessboard Tertinggi (LEGEND)`**).
+   - Tab **`Commander`**: pilih Commander di kolom kiri, lalu pilih skin di kolom kanan — atau klik **`★ Semua Hero -> Skin Tertinggi`** untuk otomatis memilih skin tier tertinggi di semua Commander.
+   - Tab **`Chessboard`**: pilih map (atau klik **`★ Chessboard Tertinggi (LEGEND)`**). Untuk Chessboard Exorcist, tersedia varian **`Spirit Sanctuary (Dunia Bawah)`** yang memutar transisi Dunia Atas → Dunia Bawah saat masuk match.
 5. Klik tombol biru **`Simpan & Terapkan Skin`**.
 6. Buka game lewat tombol **`Buka Launcher Game`** di overlay atau klik 2x **`Launch_MCGG_Modded.bat`**.
 7. **Di dalam game:** pilih **skin Default** Commander (atau **Origin Remains** untuk Chessboard) — slot Default tidak terkunci dan otomatis menampilkan model, animasi, interaksi, efek skill, serta suara dari skin pilihanmu.
@@ -85,7 +71,7 @@ Secara default, mod ini dikonfigurasi untuk lokasi instalasi berikut:
 ### B. Kembali ke Mode Bersih / Vanilla (Wajib untuk Akun Utama)
 1. Tutup game **Magic Chess: Go Go** sepenuhnya.
 2. Klik 2x **`Launch_MCGG_Vanilla.bat`** *(atau klik **`AKTIFKAN SKIN MOD: ON`** di overlay hingga berubah merah menjadi **`OFF (Vanilla)`**)*.
-3. Pastikan tidak ada file `version.dll` di `D:\Gim\MCGG\MagicChessGoGo\MagicChessGoGo\` sebelum login akun utama.
+3. Pastikan tidak ada file `version.dll` di folder game (`<Folder Game>\MagicChessGoGo\version.dll`) sebelum login akun utama.
 
 ---
 
@@ -99,5 +85,5 @@ Secara default, mod ini dikonfigurasi untuk lokasi instalasi berikut:
 - **Game habis update patch besar dan skin kembali ke default:**
   - Buka game lewat **`Launch_MCGG_Modded.bat`** (otomatis memasang ulang `version.dll` jika terhapus saat update).
   - Lalu buka **`MCGG_Skin_Overlay.bat`** dan klik **`Simpan & Terapkan Skin`** ulang agar file tabel di `bundles\` menyesuaikan isi patch terbaru.
-- **Catatan animasi kill / finisher:**
-  - Tabel cutscene kill-finisher (`MCAnimation.unity3d`) sengaja dibiarkan vanilla agar tidak memicu *out-of-sync* (`Error tidak diketahui`) saat match berlangsung.
+- **Catatan animasi kill / finisher & transisi Chessboard:**
+  - Tabel cutscene kill-finisher (`MCAnimation.unity3d`) dan logika `BattleMapDisplay` sengaja dibiarkan vanilla agar tidak memicu *out-of-sync* (`Error tidak diketahui`) saat match berlangsung. Untuk Chessboard Exorcist, gunakan varian **`Spirit Sanctuary (Dunia Bawah)`** yang memutar transisi visual ke Dunia Bawah secara aman *client-side*.

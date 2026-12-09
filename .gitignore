@@ -5,9 +5,10 @@ __pycache__/
 # Runtime logs
 *.log
 
-# User swap state & generated game asset bundles
+# User swap state, detected game path cache & generated game asset bundles
 full_swaps.json
 chessboard_swap.json
+game_path.json
 bundles/*.unity3d
 
 # MSVC intermediate build files

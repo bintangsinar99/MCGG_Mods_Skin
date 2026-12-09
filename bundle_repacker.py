@@ -6,13 +6,293 @@ to match the source (default) skin bundle, and saves a valid LZ4HC UnityFS
 bundle into D:\Gim\MCGG\MCGG_Mods_Skin\bundles\<source_filename>.
 """
 
+import ctypes
+import json
 import os
+import re
 import struct
 import lzma
 import lz4.block
 
-GAME_DATA = r"D:\Gim\MCGG\MagicChessGoGo\MagicChessGoGo\MagicChessGoGo_Data"
-BUNDLES_OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bundles")
+MOD_ROOT = os.path.dirname(os.path.abspath(__file__))
+BUNDLES_OUT_DIR = os.path.join(MOD_ROOT, "bundles")
+GAME_PATH_CACHE = os.path.join(MOD_ROOT, "game_path.json")
+_DEFAULT_GAME_DATA = r"D:\Gim\MCGG\MagicChessGoGo\MagicChessGoGo\MagicChessGoGo_Data"
+_CACHED_PATHS = None
+
+
+def _normalize_mcgg_root(path: str):
+    """Given any folder/exe/data path inside an MCGG install, return {launcher_dir, launcher_exe, game_dir, game_data} or None."""
+    if not path:
+        return None
+    p = os.path.abspath(path.strip().strip('"'))
+    if os.path.isfile(p):
+        p = os.path.dirname(p)
+
+    # Probe upward up to 3 levels in case user/shortcut pointed to MagicChessGoGo_Data or launcher root
+    candidates = [p]
+    cur = p
+    for _ in range(3):
+        parent = os.path.dirname(cur)
+        if parent and parent != cur:
+            candidates.append(parent)
+            cur = parent
+
+    # Also probe immediate child MagicChessGoGo subfolder (standard launcher layout)
+    candidates.extend([os.path.join(c, "MagicChessGoGo") for c in list(candidates)])
+
+    for gd_cand in candidates:
+        # Check if gd_cand is MagicChessGoGo.exe folder
+        exe_p = os.path.join(gd_cand, "MagicChessGoGo.exe")
+        data_p = os.path.join(gd_cand, "MagicChessGoGo_Data")
+        if os.path.isfile(exe_p) and os.path.isdir(os.path.join(data_p, "StreamingAssets")):
+            parent_dir = os.path.dirname(gd_cand)
+            launcher_exe = os.path.join(parent_dir, "moontonmcgglauncher.exe")
+            if os.path.isfile(launcher_exe):
+                launcher_dir = parent_dir
+            else:
+                launcher_exe = os.path.join(gd_cand, "moontonmcgglauncher.exe")
+                if os.path.isfile(launcher_exe):
+                    launcher_dir = gd_cand
+                else:
+                    launcher_dir = gd_cand
+                    launcher_exe = exe_p
+            return {
+                "launcher_dir": launcher_dir,
+                "launcher_exe": launcher_exe,
+                "game_dir": gd_cand,
+                "game_data": data_p,
+            }
+    return None
+
+
+def _get_fixed_drives():
+    drives = []
+    try:
+        mask = ctypes.windll.kernel32.GetLogicalDrives()
+        for i in range(26):
+            if mask & (1 << i):
+                drv = f"{chr(65 + i)}:\\"
+                if ctypes.windll.kernel32.GetDriveTypeW(drv) == 3:  # DRIVE_FIXED
+                    drives.append(drv)
+    except Exception:
+        pass
+    return drives or ["C:\\", "D:\\"]
+
+
+def _extract_paths_from_lnk(lnk_path: str):
+    out = []
+    try:
+        with open(lnk_path, "rb") as f:
+            raw = f.read()
+        for pat in (rb"[A-Za-z]:\\[^\x00\"<>|\r\n]{3,240}",):
+            for m in re.findall(pat, raw):
+                out.append(m.decode("ascii", "ignore"))
+        for m in re.findall(rb"(?:[A-Za-z]\x00:\x00\\\x00(?:[^\x00\r\n]\x00){3,240})", raw):
+            out.append(m.decode("utf-16le", "ignore"))
+    except Exception:
+        pass
+    return out
+
+
+def _save_game_path_cache(paths: dict):
+    try:
+        with open(GAME_PATH_CACHE, "w", encoding="utf-8") as f:
+            json.dump(paths, f, indent=2)
+    except Exception:
+        pass
+
+
+def set_game_root(folder_or_exe: str):
+    """Validates and saves a user-selected MCGG installation folder."""
+    global _CACHED_PATHS, GAME_DATA
+    res = _normalize_mcgg_root(folder_or_exe)
+    if not res:
+        return None
+    _CACHED_PATHS = res
+    GAME_DATA = res["game_data"]
+    _save_game_path_cache(res)
+    return res
+
+
+def detect_game_paths(force_refresh: bool = False):
+    """
+    Auto-detects MCGG PC installation paths on any laptop/PC without manual config.
+    Returns dict {launcher_dir, launcher_exe, game_dir, game_data} or None.
+    """
+    global _CACHED_PATHS, GAME_DATA
+    if _CACHED_PATHS is not None and not force_refresh:
+        if os.path.isdir(_CACHED_PATHS["game_data"]):
+            return _CACHED_PATHS
+
+    # 1. Cached game_path.json
+    if not force_refresh and os.path.isfile(GAME_PATH_CACHE):
+        try:
+            with open(GAME_PATH_CACHE, "r", encoding="utf-8") as f:
+                cached = json.load(f)
+            res = _normalize_mcgg_root(cached.get("game_dir") or cached.get("game_data") or "")
+            if res:
+                _CACHED_PATHS = res
+                GAME_DATA = res["game_data"]
+                return res
+        except Exception:
+            pass
+
+    candidates = []
+
+    # 2. Sibling / parent relative to MOD_ROOT
+    for rel in ("MagicChessGoGo", "..\\MagicChessGoGo", "..\\..\\MagicChessGoGo", "..\\MCGG\\MagicChessGoGo"):
+        candidates.append(os.path.join(MOD_ROOT, rel))
+
+    # 3. Unity Player.log (exact path logged by the game itself)
+    local_low = os.path.join(os.path.expanduser("~"), "AppData", "LocalLow", "mulonggame", "MagicChessGoGo")
+    for log_name in ("Player.log", "Player-prev.log"):
+        lp = os.path.join(local_low, log_name)
+        if os.path.isfile(lp):
+            try:
+                with open(lp, "r", encoding="utf-8", errors="ignore") as f:
+                    head = f.read(32768)
+                for m in re.findall(r"([A-Za-z]:[/\\][^\r\n'\"]+MagicChessGoGo_Data)", head):
+                    candidates.append(m.replace("/", "\\"))
+            except Exception:
+                pass
+
+    # 4. Windows Start Menu / Desktop shortcuts (.lnk)
+    lnk_dirs = [
+        os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), r"Microsoft\Windows\Start Menu\Programs"),
+        os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs"),
+        os.path.join(os.path.expanduser("~"), "Desktop"),
+    ]
+    for ld in lnk_dirs:
+        if not ld or not os.path.isdir(ld):
+            continue
+        for dp, _, fns in os.walk(ld):
+            for fn in fns:
+                fl = fn.lower()
+                if fl.endswith(".lnk") and ("magic" in fl or "mcgg" in fl or "moonton" in fl):
+                    candidates.extend(_extract_paths_from_lnk(os.path.join(dp, fn)))
+
+    # 5. Windows Registry Uninstall / App Paths
+    try:
+        import winreg
+        reg_roots = [
+            (winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (winreg.HKEY_LOCAL_MACHINE, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (winreg.HKEY_LOCAL_MACHINE, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+        ]
+        for hive, sub in reg_roots:
+            try:
+                with winreg.OpenKey(hive, sub) as k:
+                    i = 0
+                    while True:
+                        try:
+                            sname = winreg.EnumKey(k, i)
+                            i += 1
+                            with winreg.OpenKey(k, sname) as sk:
+                                for vname in ("InstallLocation", "DisplayIcon", "UninstallString"):
+                                    try:
+                                        val, _ = winreg.QueryValueEx(sk, vname)
+                                        if isinstance(val, str) and ("magicchess" in val.lower() or "moonton" in val.lower()):
+                                            candidates.append(val)
+                                    except OSError:
+                                        pass
+                        except OSError:
+                            break
+            except OSError:
+                pass
+    except Exception:
+        pass
+
+    # Evaluate fast candidates first before scanning drives
+    for cand in candidates:
+        res = _normalize_mcgg_root(cand)
+        if res:
+            _CACHED_PATHS = res
+            GAME_DATA = res["game_data"]
+            _save_game_path_cache(res)
+            return res
+
+    # 6. Common folders + shallow depth-2 scan across all fixed drives (C:, D:, E:, ...)
+    skip_dirs = {
+        "windows", "$recycle.bin", "system volume information", "programdata",
+        "users", "recovery", "perflogs", "msocache", "intel", "amd", "nvidia",
+    }
+    common_sub = (
+        "MagicChessGoGo",
+        "MCGG",
+        r"Gim\MCGG\MagicChessGoGo",
+        r"Games\MagicChessGoGo",
+        r"Games\MCGG",
+        r"Game\MagicChessGoGo",
+        r"Program Files\MagicChessGoGo",
+        r"Program Files (x86)\MagicChessGoGo",
+        r"Program Files\Moonton\MagicChessGoGo",
+    )
+    for drv in _get_fixed_drives():
+        for sub in common_sub:
+            res = _normalize_mcgg_root(os.path.join(drv, sub))
+            if res:
+                _CACHED_PATHS = res
+                GAME_DATA = res["game_data"]
+                _save_game_path_cache(res)
+                return res
+        try:
+            with os.scandir(drv) as it1:
+                for e1 in it1:
+                    if not e1.is_dir(follow_symlinks=False):
+                        continue
+                    if e1.name.lower() in skip_dirs or e1.name.startswith("."):
+                        continue
+                    res = _normalize_mcgg_root(e1.path)
+                    if res:
+                        _CACHED_PATHS = res
+                        GAME_DATA = res["game_data"]
+                        _save_game_path_cache(res)
+                        return res
+                    try:
+                        with os.scandir(e1.path) as it2:
+                            for e2 in it2:
+                                if not e2.is_dir(follow_symlinks=False):
+                                    continue
+                                res = _normalize_mcgg_root(e2.path)
+                                if res:
+                                    _CACHED_PATHS = res
+                                    GAME_DATA = res["game_data"]
+                                    _save_game_path_cache(res)
+                                    return res
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+
+    return None
+
+
+def get_game_data() -> str:
+    paths = detect_game_paths()
+    if paths:
+        return paths["game_data"]
+    return _DEFAULT_GAME_DATA
+
+
+def write_mod_root_marker(game_dir: str):
+    """Writes mcgg_mod_root.txt next to version.dll so version.dll works from any folder on any PC."""
+    if not game_dir or not os.path.isdir(game_dir):
+        return
+    marker = os.path.join(game_dir, "mcgg_mod_root.txt")
+    with open(marker, "w", encoding="utf-8") as f:
+        f.write(MOD_ROOT)
+
+
+def remove_mod_root_marker(game_dir: str):
+    if not game_dir:
+        return
+    marker = os.path.join(game_dir, "mcgg_mod_root.txt")
+    if os.path.exists(marker):
+        os.remove(marker)
+
+
+GAME_DATA = get_game_data()
 
 
 def find_game_bundle(name_or_path: str) -> str:
@@ -21,6 +301,7 @@ def find_game_bundle(name_or_path: str) -> str:
     fname = os.path.basename(name_or_path)
     if not fname.lower().endswith(".unity3d"):
         fname += ".unity3d"
+    gdata = get_game_data()
     # O(1) fast checks across standard StreamingAssets subdirectories (avoids 42,000-file os.walk!)
     for sub in (
         ("StreamingAssets", "Document", "windows"),
@@ -31,17 +312,17 @@ def find_game_bundle(name_or_path: str) -> str:
         ("dragon2017", "assets", "Document", "windows"),
         ("dragon2017", "assets", "Art", "windows"),
     ):
-        p = os.path.join(GAME_DATA, *sub, fname)
+        p = os.path.join(gdata, *sub, fname)
         if os.path.isfile(p):
             return p
-    for root in [os.path.join(GAME_DATA, "StreamingAssets"), os.path.join(GAME_DATA, "dragon2017")]:
+    for root in [os.path.join(gdata, "StreamingAssets"), os.path.join(gdata, "dragon2017")]:
         if not os.path.isdir(root):
             continue
         for dp, _, fns in os.walk(root):
             for f in fns:
                 if f.lower() == fname.lower():
                     return os.path.join(dp, f)
-    raise FileNotFoundError(f"Bundle tidak ditemukan di folder game: {name_or_path}")
+    raise FileNotFoundError(f"Bundle tidak ditemukan di folder game ({gdata}): {name_or_path}")
 
 
 def read_unityfs(path: str):
@@ -435,6 +716,15 @@ def repack_skin_swap(source_bundle: str, target_bundle: str, out_dir: str = BUND
 
 if __name__ == "__main__":
     import sys
+    if len(sys.argv) >= 2 and sys.argv[1] == "--bat-env":
+        paths = detect_game_paths()
+        if not paths:
+            sys.exit(1)
+        print(f"GAME_DIR={paths['game_dir']}")
+        print(f"LAUNCHER_DIR={paths['launcher_dir']}")
+        print(f"LAUNCHER_EXE={paths['launcher_exe']}")
+        print(f"GAME_DATA={paths['game_data']}")
+        sys.exit(0)
     if len(sys.argv) < 3:
         print("Usage: py -3 bundle_repacker.py <source_default.unity3d> <target_skin.unity3d>")
         sys.exit(1)

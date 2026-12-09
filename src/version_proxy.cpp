@@ -1,6 +1,6 @@
 // MCGG PC Custom Skin Mod Loader (version.dll proxy + IAT AssetBundle redirector)
 // Keeps vanilla game files 100% untouched so updater.exe and tgrpdownloader.dll never overwrite mods.
-// All mod files live in D:\Gim\MCGG\MCGG_Mods_Skin\ (external to the game installation).
+// Resolves the external mod folder dynamically via mcgg_mod_root.txt (next to version.dll) or relative paths.
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -193,6 +193,79 @@ static bool FileExistsRaw(const std::wstring& path) {
     if (!g_origGetFileAttributesW) return false;
     DWORD attr = g_origGetFileAttributesW(path.c_str());
     return (attr != INVALID_FILE_ATTRIBUTES) && !(attr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static bool DirExistsRaw(const std::wstring& path) {
+    if (!g_origGetFileAttributesW) return false;
+    DWORD attr = g_origGetFileAttributesW(path.c_str());
+    return (attr != INVALID_FILE_ATTRIBUTES) && (attr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static void ResolveModRoot(HINSTANCE hinstDLL) {
+    wchar_t dllPath[MAX_PATH] = {};
+    if (GetModuleFileNameW(hinstDLL, dllPath, MAX_PATH) > 0) {
+        std::wstring dllDir(dllPath);
+        size_t slash = dllDir.find_last_of(L"\\/");
+        if (slash != std::wstring::npos) {
+            dllDir.resize(slash);
+
+            // 1. Check mcgg_mod_root.txt written next to version.dll by the overlay / launcher
+            std::wstring markerPath = dllDir + L"\\mcgg_mod_root.txt";
+            if (g_origCreateFileW) {
+                HANDLE h = g_origCreateFileW(markerPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                             nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+                if (h != INVALID_HANDLE_VALUE) {
+                    DWORD sz = GetFileSize(h, nullptr);
+                    if (sz > 0 && sz < 4096) {
+                        std::string raw(sz, '\0');
+                        DWORD rd = 0;
+                        ReadFile(h, &raw[0], sz, &rd, nullptr);
+                        raw.resize(rd);
+                        if (raw.size() >= 3 && (unsigned char)raw[0] == 0xEF && (unsigned char)raw[1] == 0xBB && (unsigned char)raw[2] == 0xBF) {
+                            raw.erase(0, 3);
+                        }
+                        int wlen = MultiByteToWideChar(CP_UTF8, 0, raw.c_str(), (int)raw.size(), nullptr, 0);
+                        if (wlen > 0) {
+                            std::wstring wroot(wlen, L'\0');
+                            MultiByteToWideChar(CP_UTF8, 0, raw.c_str(), (int)raw.size(), &wroot[0], wlen);
+                            wroot = Trim(wroot);
+                            if (wroot.size() >= 2 && wroot.front() == L'"' && wroot.back() == L'"') {
+                                wroot = wroot.substr(1, wroot.size() - 2);
+                            }
+                            while (!wroot.empty() && (wroot.back() == L'\\' || wroot.back() == L'/')) {
+                                wroot.pop_back();
+                            }
+                            if (!wroot.empty() && DirExistsRaw(wroot)) {
+                                CloseHandle(h);
+                                g_modRoot = wroot;
+                                return;
+                            }
+                        }
+                    }
+                    CloseHandle(h);
+                }
+            }
+
+            // 2. Probe sibling/parent MCGG_Mods_Skin folders relative to game folder
+            const wchar_t* relCandidates[] = {
+                L"\\MCGG_Mods_Skin",
+                L"\\..\\MCGG_Mods_Skin",
+                L"\\..\\..\\MCGG_Mods_Skin",
+                L"\\..\\..\\..\\MCGG_Mods_Skin",
+            };
+            for (const wchar_t* rel : relCandidates) {
+                wchar_t resolved[MAX_PATH] = {};
+                std::wstring joined = dllDir + rel;
+                if (GetFullPathNameW(joined.c_str(), MAX_PATH, resolved, nullptr) > 0) {
+                    std::wstring cand(resolved);
+                    if (DirExistsRaw(cand) && (FileExistsRaw(cand + L"\\config.ini") || DirExistsRaw(cand + L"\\bundles"))) {
+                        g_modRoot = cand;
+                        return;
+                    }
+                }
+            }
+        }
+    }
 }
 
 // Build immutable startup caches (called once in InitThread before patching IATs)
@@ -533,6 +606,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID) {
 
         InitializeCriticalSection(&g_logLock);
         g_logLockInit = true;
+        ResolveModRoot(hinstDLL);
         LoadConfig();
 
         HANDLE hThread = CreateThread(nullptr, 0, InitThread, nullptr, 0, nullptr);

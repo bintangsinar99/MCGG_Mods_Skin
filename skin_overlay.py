@@ -13,14 +13,30 @@ import subprocess
 import threading
 from collections import defaultdict
 import tkinter as tk
+from tkinter import filedialog
 
+import bundle_repacker as br
 import full_skin_swapper as fss
 
 MOD_ROOT = os.path.dirname(os.path.abspath(__file__))
 MASTER_DLL = os.path.join(MOD_ROOT, "bin", "version.dll")
-GAME_DIR = r"D:\Gim\MCGG\MagicChessGoGo\MagicChessGoGo"
-GAME_DLL = os.path.join(GAME_DIR, "version.dll")
-LAUNCHER_EXE = r"D:\Gim\MCGG\MagicChessGoGo\moontonmcgglauncher.exe"
+GAME_DIR = ""
+GAME_DLL = ""
+LAUNCHER_EXE = ""
+
+
+def _refresh_game_paths():
+    global GAME_DIR, GAME_DLL, LAUNCHER_EXE
+    paths = br.detect_game_paths()
+    if paths:
+        GAME_DIR = paths["game_dir"]
+        GAME_DLL = os.path.join(GAME_DIR, "version.dll")
+        LAUNCHER_EXE = paths["launcher_exe"]
+        return True
+    return False
+
+
+_refresh_game_paths()
 
 HERO_DISPLAY_NAMES = {
     4501: "Alucard",
@@ -94,7 +110,7 @@ class FloatingSkinOverlay(tk.Tk):
         self._updating_ui = False
         self._is_applying = False
 
-        self.mod_enabled = os.path.exists(GAME_DLL)
+        self.mod_enabled = bool(GAME_DLL and os.path.exists(GAME_DLL))
         self.active_mode = "commander"
         self.commanders = []
         self._visible_commanders = []
@@ -115,8 +131,26 @@ class FloatingSkinOverlay(tk.Tk):
         self._position_initial()
         self._update_toggle_visual()
 
-        # Load commander data asynchronously so window opens instantaneously
-        threading.Thread(target=self._load_data_async, daemon=True).start()
+        if not GAME_DIR:
+            self.after(150, self._prompt_game_folder)
+        else:
+            # Load commander data asynchronously so window opens instantaneously
+            threading.Thread(target=self._load_data_async, daemon=True).start()
+
+    def _prompt_game_folder(self):
+        self._set_status("Lokasi MCGG belum ditemukan otomatis. Pilih folder instalasi MCGG...", ACCENT_GOLD)
+        picked = filedialog.askdirectory(
+            parent=self,
+            title="Pilih folder instalasi Magic Chess: Go Go (yang berisi MagicChessGoGo.exe atau moontonmcgglauncher.exe)",
+        )
+        if picked and br.set_game_root(picked):
+            _refresh_game_paths()
+            self.mod_enabled = bool(GAME_DLL and os.path.exists(GAME_DLL))
+            self._update_toggle_visual()
+            self._set_status(f"Game ditemukan: {GAME_DIR}. Memuat daftar skin...", ACCENT)
+            threading.Thread(target=self._load_data_async, daemon=True).start()
+        else:
+            self._set_status("Folder game MCGG belum dipilih. Tutup lalu buka ulang overlay untuk memilih.", ACCENT_RED)
 
     def _set_status(self, msg: str, color: str = FG_DIM):
         self.status_var.set(msg)
@@ -770,10 +804,14 @@ class FloatingSkinOverlay(tk.Tk):
             self.bubble_frame.config(highlightbackground=FG_DIM)
 
     def toggle_master_mod(self):
+        if not GAME_DLL:
+            self._prompt_game_folder()
+            return
         if self.mod_enabled:
             try:
                 if os.path.exists(GAME_DLL):
                     os.remove(GAME_DLL)
+                br.remove_mod_root_marker(GAME_DIR)
                 self.mod_enabled = False
                 self._update_toggle_visual()
                 self._set_status("Skin Mod NONAKTIF (version.dll dihapus -> 100% Vanilla, aman akun utama).", ACCENT_GREEN)
@@ -782,6 +820,7 @@ class FloatingSkinOverlay(tk.Tk):
         else:
             try:
                 shutil.copy2(MASTER_DLL, GAME_DLL)
+                br.write_mod_root_marker(GAME_DIR)
                 self.mod_enabled = True
                 self._update_toggle_visual()
                 self._set_status("Skin Mod AKTIF (version.dll terpasang). Klik 'Simpan & Terapkan Skin'.", ACCENT_GREEN)
@@ -789,7 +828,7 @@ class FloatingSkinOverlay(tk.Tk):
                 self._set_status(f"Gagal pasang version.dll: {ex}", ACCENT_RED)
 
     def _sync_game_dll(self):
-        if not self.mod_enabled or not os.path.exists(MASTER_DLL):
+        if not self.mod_enabled or not os.path.exists(MASTER_DLL) or not GAME_DLL:
             return
         try:
             need_copy = not os.path.exists(GAME_DLL)
@@ -799,6 +838,7 @@ class FloatingSkinOverlay(tk.Tk):
                 need_copy = (ms.st_size != gs.st_size) or (int(ms.st_mtime) > int(gs.st_mtime))
             if need_copy:
                 shutil.copy2(MASTER_DLL, GAME_DLL)
+            br.write_mod_root_marker(GAME_DIR)
         except Exception:
             pass  # Silently skip if MagicChessGoGo.exe is currently running and locks version.dll
 
@@ -837,8 +877,11 @@ class FloatingSkinOverlay(tk.Tk):
         self._set_status(f"BERHASIL! {count} Commander + {board_msg} tersimpan ({state}). Restart game.", ACCENT_GREEN)
 
     def launch_game(self):
+        if not GAME_DIR:
+            self._prompt_game_folder()
+            return
         self._sync_game_dll()
-        if os.path.exists(LAUNCHER_EXE):
+        if LAUNCHER_EXE and os.path.exists(LAUNCHER_EXE):
             subprocess.Popen([LAUNCHER_EXE], cwd=os.path.dirname(LAUNCHER_EXE))
             self._set_status("Membuka MCGG Launcher...", ACCENT)
         else:

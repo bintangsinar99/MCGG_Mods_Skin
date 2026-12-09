@@ -23,6 +23,8 @@ BUNDLES_DIR = os.path.join(MOD_ROOT, "bundles")
 STATE_FILE = os.path.join(MOD_ROOT, "full_swaps.json")
 CHESSBOARD_STATE_FILE = os.path.join(MOD_ROOT, "chessboard_swap.json")
 DEFAULT_CHESSBOARD_ID = 1900011
+SPIRIT_SANCTUARY_ID = 1900561
+SPIRIT_SANCTUARY_NIGHT_ID = 190056199
 
 TARGET_TABLES = [
     "MCHeroCostume.unity3d",
@@ -549,6 +551,20 @@ def list_chessboard_skins():
         b["name"] = name
         b["label"] = f"[G{b['grade']} {b['tier_name']}] {name}  ({b['skin_id']})"
 
+    base_b = next((b for b in boards if b["skin_id"] == SPIRIT_SANCTUARY_ID), None)
+    if base_b is not None:
+        boards.append({
+            "skin_id": SPIRIT_SANCTUARY_NIGHT_ID,
+            "map_id": base_b["map_id"],
+            "grade": base_b["grade"],
+            "tier_name": base_b["tier_name"],
+            "map_bundle": base_b["map_bundle"],
+            "rank_tuple": (base_b["grade"], base_b["rank_tuple"][1], SPIRIT_SANCTUARY_NIGHT_ID),
+            "is_default": False,
+            "name": f"{base_b['name']} (Dunia Bawah)",
+            "label": f"[G{base_b['grade']} {base_b['tier_name']}] {base_b['name']} (Dunia Bawah)  ({SPIRIT_SANCTUARY_ID}-N)",
+        })
+
     boards.sort(key=lambda b: b["rank_tuple"])
     return boards
 
@@ -588,9 +604,11 @@ def apply_chessboard_swap(dst_id):
         return []
 
     dst_id = int(dst_id)
+    night_mode = (dst_id == SPIRIT_SANCTUARY_NIGHT_ID)
+    real_dst_id = SPIRIT_SANCTUARY_ID if night_mode else dst_id
     written = []
 
-    # 1. Patch IndividualMapSkin.unity3d by cloning dst_id's row while preserving Default's header (9001, grade=0, mapType=1, 2)
+    # 1. Patch IndividualMapSkin.unity3d by cloning real_dst_id's row while preserving Default's header (9001, grade=0, mapType=1, 2)
     c_map = _extract_textasset_bundle("IndividualMapSkin.unity3d")
     pl = c_map["payload"]
     if not pl.startswith(b"$mulonggame_table_1\x002"):
@@ -599,10 +617,10 @@ def apply_chessboard_swap(dst_id):
     rc, _cc, idx_off = struct.unpack_from("<III", pl, 21)
     entries = [struct.unpack_from("<II", pl, idx_off + 8 + i * 8) for i in range(rc)]
     src_idx = next((i for i, (k, _) in enumerate(entries) if k == DEFAULT_CHESSBOARD_ID), None)
-    dst_idx = next((i for i, (k, _) in enumerate(entries) if k == dst_id), None)
+    dst_idx = next((i for i, (k, _) in enumerate(entries) if k == real_dst_id), None)
 
     if src_idx is None or dst_idx is None:
-        raise ValueError(f"Chessboard ID tidak ditemukan di IndividualMapSkin: {dst_id}")
+        raise ValueError(f"Chessboard ID tidak ditemukan di IndividualMapSkin: {real_dst_id}")
 
     src_off = entries[src_idx][1]
     src_hdr16 = pl[src_off:src_off + 16]
@@ -611,6 +629,19 @@ def apply_chessboard_swap(dst_id):
 
     cloned = bytearray(pl[dst_off:dst_end])
     cloned[0:16] = src_hdr16
+
+    if night_mode:
+        # Pure visual animation clip override for Spirit Sanctuary (Dunia Bawah / Night):
+        # - Lobby/Preview idle: FX_PVP_MLBC_063_DayIdle -> FX_PVP_MLBC_063_NightIdle
+        # - Match enter -> idle: FX_PVP_MLBC_063_Open_InSide (empty idle) -> FX_PVP_MLBC_063_DayToNight -> FX_PVP_MLBC_063_NightIdle
+        old_out = b"\x17FX_PVP_MLBC_063_DayIdle"
+        new_out = b"\x19FX_PVP_MLBC_063_NightIdle"
+        old_fight = b"\x01\x02\x1bFX_PVP_MLBC_063_Open_InSide\x010\x00"
+        new_fight = b"\x01\x02\x1aFX_PVP_MLBC_063_DayToNight\x010\x01\x02\x19FX_PVP_MLBC_063_NightIdle\x010"
+        raw_c = bytes(cloned)
+        if raw_c.count(old_out) != 1 or raw_c.count(old_fight) != 1:
+            raise ValueError("Pola animasi Spirit Sanctuary tidak cocok dengan format tabel terbaru.")
+        cloned = bytearray(raw_c.replace(old_out, new_out, 1).replace(old_fight, new_fight, 1))
 
     row_data = pl[:idx_off]
     footer = bytearray(pl[idx_off:])
@@ -622,10 +653,10 @@ def apply_chessboard_swap(dst_id):
     struct.pack_into("<I", new_pl, 29, new_idx_off)
     written.append(_save_textasset_bundle(c_map, bytes(new_pl)))
 
-    # 2. Patch MCMapinteraction.unity3d if dst_id has special board interactions
+    # 2. Patch MCMapinteraction.unity3d if real_dst_id has special board interactions
     c_inter = _extract_textasset_bundle("MCMapinteraction.unity3d")
     inter_pl = c_inter["payload"]
-    needle = struct.pack("<I", dst_id)
+    needle = struct.pack("<I", real_dst_id)
     inter_out = os.path.join(BUNDLES_DIR, "MCMapinteraction.unity3d")
     if needle in inter_pl:
         patched_inter = inter_pl.replace(needle, struct.pack("<I", DEFAULT_CHESSBOARD_ID))
