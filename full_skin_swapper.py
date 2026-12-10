@@ -43,6 +43,33 @@ CHESSBOARD_TABLES = [
 ]
 
 
+def _find_minipatch_bytes(bundle_name: str):
+    """Returns the newest active hotfix .bytes path under dragon2017/mini_patch, or None."""
+    stem = os.path.splitext(os.path.basename(bundle_name))[0]
+    target_lower = f"{stem}.bytes".lower()
+    mp_root = os.path.join(br.get_game_data(), "dragon2017", "mini_patch")
+    if not os.path.isdir(mp_root):
+        return None
+    best = None
+    best_mtime = -1.0
+    for dp, _, fns in os.walk(mp_root):
+        if os.path.basename(dp).lower() != "windows":
+            continue
+        # Ensure this mini_patch version folder is active if __active marker exists at patch-slot root
+        slot_dir = os.path.dirname(os.path.dirname(dp))
+        active_marker = os.path.join(slot_dir, "__active")
+        if os.path.isdir(slot_dir) and not os.path.exists(active_marker):
+            continue
+        for f in fns:
+            if f.lower() == target_lower:
+                fp = os.path.join(dp, f)
+                mt = os.path.getmtime(fp)
+                if mt > best_mtime:
+                    best_mtime = mt
+                    best = fp
+    return best
+
+
 def _extract_textasset_bundle(bundle_name: str):
     path = br.find_game_bundle(bundle_name)
     header, node_blobs = br.read_unityfs(path)
@@ -56,8 +83,15 @@ def _extract_textasset_bundle(bundle_name: str):
     slen = struct.unpack_from(e + "I", raw_ta, pos)[0]
     payload = raw_ta[pos + 4: pos + 4 + slen]
     tail = raw_ta[pos + 4 + slen:]
+
+    hotfix_bytes = _find_minipatch_bytes(bundle_name)
+    if hotfix_bytes:
+        with open(hotfix_bytes, "rb") as hf:
+            payload = hf.read()
+
     return {
         "filename": os.path.basename(path),
+        "bytes_filename": os.path.splitext(os.path.basename(path))[0] + ".bytes",
         "header": header,
         "node_blobs": node_blobs,
         "sf": sf,
@@ -103,6 +137,13 @@ def _save_textasset_bundle(ctx: dict, new_payload: bytes, out_dir: str = BUNDLES
     new_nodes = [(cab_name, cab_flags, new_cab)] + ctx["node_blobs"][1:]
     out_path = os.path.join(out_dir, ctx["filename"])
     br.write_unityfs(out_path, ctx["header"], new_nodes)
+
+    # Also write raw .bytes so dragon2017/mini_patch hotfix .bytes overrides are intercepted too
+    bytes_fn = ctx.get("bytes_filename")
+    if bytes_fn:
+        with open(os.path.join(out_dir, bytes_fn), "wb") as bf:
+            bf.write(new_payload)
+
     return out_path
 
 
@@ -405,15 +446,17 @@ def apply_all_full_swaps(swaps: dict):
     os.makedirs(BUNDLES_DIR, exist_ok=True)
 
     for fn in UNSAFE_LOCKSTEP_TABLES:
-        p = os.path.join(BUNDLES_DIR, fn)
-        if os.path.exists(p):
-            os.remove(p)
+        for ext_fn in (fn, os.path.splitext(fn)[0] + ".bytes"):
+            p = os.path.join(BUNDLES_DIR, ext_fn)
+            if os.path.exists(p):
+                os.remove(p)
 
     if not swaps:
         for fn in TARGET_TABLES:
-            p = os.path.join(BUNDLES_DIR, fn)
-            if os.path.exists(p):
-                os.remove(p)
+            for ext_fn in (fn, os.path.splitext(fn)[0] + ".bytes"):
+                p = os.path.join(BUNDLES_DIR, ext_fn)
+                if os.path.exists(p):
+                    os.remove(p)
         return []
 
     written = []
@@ -598,9 +641,10 @@ def apply_chessboard_swap(dst_id):
 
     if dst_id is None or int(dst_id) == DEFAULT_CHESSBOARD_ID:
         for fn in CHESSBOARD_TABLES:
-            p = os.path.join(BUNDLES_DIR, fn)
-            if os.path.exists(p):
-                os.remove(p)
+            for ext_fn in (fn, os.path.splitext(fn)[0] + ".bytes"):
+                p = os.path.join(BUNDLES_DIR, ext_fn)
+                if os.path.exists(p):
+                    os.remove(p)
         return []
 
     dst_id = int(dst_id)
@@ -663,6 +707,9 @@ def apply_chessboard_swap(dst_id):
         written.append(_save_textasset_bundle(c_inter, patched_inter))
     elif os.path.exists(inter_out):
         os.remove(inter_out)
+    inter_bytes_out = os.path.join(BUNDLES_DIR, "MCMapinteraction.bytes")
+    if os.path.exists(inter_bytes_out) and needle not in inter_pl:
+        os.remove(inter_bytes_out)
 
     return written
 

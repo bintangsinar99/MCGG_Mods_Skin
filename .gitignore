@@ -10,6 +10,7 @@ full_swaps.json
 chessboard_swap.json
 game_path.json
 bundles/*.unity3d
+bundles/*.bytes
 
 # MSVC intermediate build files
 src/*.obj

@@ -271,17 +271,20 @@ static void ResolveModRoot(HINSTANCE hinstDLL) {
 // Build immutable startup caches (called once in InitThread before patching IATs)
 static void BuildStartupCaches() {
     g_customBundles.clear();
-    std::wstring pattern = g_bundlesDir + L"\\*.unity3d";
-    WIN32_FIND_DATAW fd = {};
-    HANDLE hFind = FindFirstFileW(pattern.c_str(), &fd);
-    if (hFind != INVALID_HANDLE_VALUE) {
-        do {
-            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
-                std::wstring fname(fd.cFileName);
-                g_customBundles[ToLower(fname)] = g_bundlesDir + L"\\" + fname;
-            }
-        } while (FindNextFileW(hFind, &fd));
-        FindClose(hFind);
+    const wchar_t* patterns[] = { L"\\*.unity3d", L"\\*.bytes" };
+    for (const wchar_t* pat : patterns) {
+        std::wstring pattern = g_bundlesDir + pat;
+        WIN32_FIND_DATAW fd = {};
+        HANDLE hFind = FindFirstFileW(pattern.c_str(), &fd);
+        if (hFind != INVALID_HANDLE_VALUE) {
+            do {
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                    std::wstring fname(fd.cFileName);
+                    g_customBundles[ToLower(fname)] = g_bundlesDir + L"\\" + fname;
+                }
+            } while (FindNextFileW(hFind, &fd));
+            FindClose(hFind);
+        }
     }
 
     g_swaps.clear();
@@ -339,7 +342,15 @@ static void BuildStartupCaches() {
     g_cacheReady.store(true, std::memory_order_release);
 }
 
-// 100% lock-free, syscall-free, and zero-heap-allocation for all non-.unity3d paths!
+// 100% lock-free, syscall-free, and zero-heap-allocation for all non-.unity3d/.bytes paths!
+static bool EndsWithLower(const wchar_t* s, size_t len, const wchar_t* ext, size_t extLen) {
+    if (len <= extLen) return false;
+    for (size_t i = 0; i < extLen; ++i) {
+        if (FastLower(s[len - extLen + i]) != ext[i]) return false;
+    }
+    return true;
+}
+
 static bool ResolveRedirect(const wchar_t* origPath, std::wstring& outNewPath, const wchar_t* sourceTag, bool logRedirect) {
     if (!g_enabled || !g_hasAnyOverrides || !origPath || !g_cacheReady.load(std::memory_order_acquire)) {
         return false;
@@ -353,12 +364,10 @@ static bool ResolveRedirect(const wchar_t* origPath, std::wstring& outNewPath, c
         }
     }
 
-    if (len <= 8) return false;
-    static constexpr wchar_t kExt[8] = { L'.', L'u', L'n', L'i', L't', L'y', L'3', L'd' };
-    for (size_t i = 0; i < 8; ++i) {
-        if (FastLower(origPath[len - 8 + i]) != kExt[i]) {
-            return false;
-        }
+    static constexpr wchar_t kExtUnity3d[8] = { L'.', L'u', L'n', L'i', L't', L'y', L'3', L'd' };
+    static constexpr wchar_t kExtBytes[6]   = { L'.', L'b', L'y', L't', L'e', L's' };
+    if (!EndsWithLower(origPath, len, kExtUnity3d, 8) && !EndsWithLower(origPath, len, kExtBytes, 6)) {
+        return false;
     }
 
     if (len >= g_modRoot.size() && _wcsnicmp(origPath, g_modRoot.c_str(), g_modRoot.size()) == 0) {
